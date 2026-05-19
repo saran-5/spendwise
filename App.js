@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Modal, Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, useFocusEffect } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -53,13 +53,15 @@ function DashboardScreen({ navigation }) {
   const [filteredExpenses, setFilteredExpenses] = useState([]);
   const [filteredRents, setFilteredRents] = useState([]);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadAllData();
+    }, [])
+  );
+
   useEffect(() => {
     loadAllData();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadAllData();
-    });
-    return unsubscribe;
-  }, [navigation, timeFilter]);
+  }, [timeFilter]);
 
   const loadAllData = async () => {
     try {
@@ -114,7 +116,6 @@ function DashboardScreen({ navigation }) {
           <Text style={styles.headerSubtitle}>Track your finances smartly</Text>
         </View>
 
-        {/* Time Filter Buttons */}
         <View style={styles.filterContainer}>
           <Text style={styles.filterLabel}>Time Period:</Text>
           <View style={styles.filterButtons}>
@@ -200,7 +201,7 @@ function DashboardScreen({ navigation }) {
   );
 }
 
-// Expenses Screen
+// Expenses Screen - Shows only selected date expenses
 function ExpensesScreen() {
   const [expenses, setExpenses] = useState([]);
   const [showModal, setShowModal] = useState(false);
@@ -212,14 +213,17 @@ function ExpensesScreen() {
   const [sortOrder, setSortOrder] = useState('desc');
   const [selectedDate, setSelectedDate] = useState(formatDate(new Date()));
 
-  useEffect(() => {
-    loadExpenses();
-  }, [selectedDate]);
+  useFocusEffect(
+    useCallback(() => {
+      loadExpenses();
+    }, [selectedDate])
+  );
 
   const loadExpenses = async () => {
     try {
       const stored = await AsyncStorage.getItem('expenses');
       const allExpenses = stored ? JSON.parse(stored) : [];
+      // Filter expenses for the selected date only
       const filtered = allExpenses.filter(exp => exp.date === selectedDate);
       setExpenses(filtered);
     } catch (error) {
@@ -291,10 +295,25 @@ function ExpensesScreen() {
     return sortOrder === 'desc' ? b.amount - a.amount : a.amount - b.amount;
   });
 
+  // Calculate totals for the selected date
+  const totalExpense = expenses.filter(exp => exp.type === 'expense').reduce((sum, exp) => sum + exp.amount, 0);
+  const totalIncome = expenses.filter(exp => exp.type === 'income').reduce((sum, exp) => sum + exp.amount, 0);
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.dateHeader}>
         <Text style={styles.dateText}>Date: {selectedDate}</Text>
+      </View>
+
+      <View style={styles.dateSummary}>
+        <View style={styles.dateSummaryItem}>
+          <Text style={styles.dateSummaryLabel}>Today's Expenses</Text>
+          <Text style={[styles.dateSummaryValue, styles.expenseText]}>-₹{totalExpense}</Text>
+        </View>
+        <View style={styles.dateSummaryItem}>
+          <Text style={styles.dateSummaryLabel}>Today's Income</Text>
+          <Text style={[styles.dateSummaryValue, styles.incomeText]}>+₹{totalIncome}</Text>
+        </View>
       </View>
 
       <View style={styles.filterContainer}>
@@ -347,6 +366,9 @@ function ExpensesScreen() {
             </View>
           </View>
         ))}
+        {filteredExpenses.length === 0 && (
+          <Text style={styles.emptyText}>No transactions for this date</Text>
+        )}
       </ScrollView>
 
       <Modal visible={showModal} animationType="slide" transparent={true}>
@@ -411,9 +433,11 @@ function RentScreen() {
   const [editingId, setEditingId] = useState(null);
   const [selectedDate, setSelectedDate] = useState(formatDate(new Date()));
 
-  useEffect(() => {
-    loadRents();
-  }, [selectedDate]);
+  useFocusEffect(
+    useCallback(() => {
+      loadRents();
+    }, [selectedDate])
+  );
 
   const loadRents = async () => {
     try {
@@ -481,10 +505,24 @@ function RentScreen() {
     ]);
   };
 
+  const totalRentGiven = rents.filter(r => r.type === 'given').reduce((sum, r) => sum + r.amount, 0);
+  const totalRentReceived = rents.filter(r => r.type === 'received').reduce((sum, r) => sum + r.amount, 0);
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.dateHeader}>
         <Text style={styles.dateText}>Date: {selectedDate}</Text>
+      </View>
+
+      <View style={styles.dateSummary}>
+        <View style={styles.dateSummaryItem}>
+          <Text style={styles.dateSummaryLabel}>Rent Given</Text>
+          <Text style={[styles.dateSummaryValue, styles.expenseText]}>-₹{totalRentGiven}</Text>
+        </View>
+        <View style={styles.dateSummaryItem}>
+          <Text style={styles.dateSummaryLabel}>Rent Received</Text>
+          <Text style={[styles.dateSummaryValue, styles.incomeText]}>+₹{totalRentReceived}</Text>
+        </View>
       </View>
 
       <TouchableOpacity style={styles.addButton} onPress={() => setShowModal(true)}>
@@ -518,6 +556,9 @@ function RentScreen() {
             </View>
           </View>
         ))}
+        {rents.length === 0 && (
+          <Text style={styles.emptyText}>No rent transactions for this date</Text>
+        )}
       </ScrollView>
 
       <Modal visible={showModal} animationType="slide" transparent={true}>
@@ -572,17 +613,20 @@ function RentScreen() {
   );
 }
 
-// Calendar Screen - Fixed alignment
+// Calendar Screen - Shows correct + and - for income/expense
 function CalendarScreen() {
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [expenses, setExpenses] = useState([]);
   const [rents, setRents] = useState([]);
   const [selectedDayData, setSelectedDayData] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const today = new Date();
 
-  useEffect(() => {
-    loadDataForMonth();
-  }, [selectedDate]);
+  useFocusEffect(
+    useCallback(() => {
+      loadDataForMonth();
+    }, [selectedDate, refreshKey])
+  );
 
   const loadDataForMonth = async () => {
     const yearMonth = `${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, '0')}`;
@@ -599,6 +643,10 @@ function CalendarScreen() {
     } catch (error) {
       console.error('Error loading monthly data:', error);
     }
+  };
+
+  const refreshCalendar = () => {
+    setRefreshKey(prev => prev + 1);
   };
 
   const getActivitiesForDate = (date) => {
@@ -655,6 +703,11 @@ function CalendarScreen() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity style={styles.refreshButton} onPress={refreshCalendar}>
+          <Ionicons name="refresh" size={20} color="#4A90E2" />
+          <Text style={styles.refreshButtonText}>Refresh Calendar</Text>
+        </TouchableOpacity>
+
         <View style={styles.calendar}>
           <View style={styles.weekDays}>
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
@@ -697,9 +750,11 @@ function CalendarScreen() {
             </Text>
             {selectedDayData.expenses.map(exp => (
               <View key={exp.id} style={styles.activityItem}>
-                <Ionicons name="arrow-down" size={20} color="#FF6B6B" />
+                <Ionicons name={exp.type === 'expense' ? 'arrow-down' : 'arrow-up'} size={20} color={exp.type === 'expense' ? '#FF6B6B' : '#4ECDC4'} />
                 <Text style={styles.activityDesc}>{exp.description}</Text>
-                <Text style={[styles.activityAmount, styles.expenseText]}>-₹{exp.amount}</Text>
+                <Text style={[styles.activityAmount, exp.type === 'expense' ? styles.expenseText : styles.incomeText]}>
+                  {exp.type === 'expense' ? '-' : '+'}₹{exp.amount}
+                </Text>
               </View>
             ))}
             {selectedDayData.rents.map(rent => (
@@ -711,6 +766,9 @@ function CalendarScreen() {
                 </Text>
               </View>
             ))}
+            {selectedDayData.expenses.length === 0 && selectedDayData.rents.length === 0 && (
+              <Text style={styles.emptyText}>No activities on this day</Text>
+            )}
           </View>
         )}
       </ScrollView>
@@ -718,7 +776,7 @@ function CalendarScreen() {
   );
 }
 
-// About Screen (replacing Settings)
+// About Screen
 function AboutScreen() {
   return (
     <SafeAreaView style={styles.container}>
@@ -1081,7 +1139,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     padding: 15,
     margin: 15,
-    marginBottom: 0,
+    marginBottom: 10,
     borderRadius: 10,
   },
   dateText: {
@@ -1089,6 +1147,27 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     textAlign: 'center',
     color: '#333',
+  },
+  dateSummary: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    marginHorizontal: 15,
+    marginBottom: 10,
+    padding: 15,
+    borderRadius: 10,
+  },
+  dateSummaryItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  dateSummaryLabel: {
+    fontSize: 12,
+    color: '#666',
+    marginBottom: 5,
+  },
+  dateSummaryValue: {
+    fontSize: 16,
+    fontWeight: 'bold',
   },
   monthHeader: {
     flexDirection: 'row',
@@ -1102,6 +1181,21 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     color: '#333',
+  },
+  refreshButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E8F0FE',
+    marginHorizontal: 15,
+    marginBottom: 10,
+    padding: 10,
+    borderRadius: 8,
+  },
+  refreshButtonText: {
+    marginLeft: 8,
+    color: '#4A90E2',
+    fontWeight: 'bold',
   },
   calendar: {
     backgroundColor: '#fff',
@@ -1175,6 +1269,12 @@ const styles = StyleSheet.create({
     color: '#4A90E2',
     fontSize: 14,
     fontWeight: 'normal',
+  },
+  emptyText: {
+    textAlign: 'center',
+    color: '#999',
+    padding: 20,
+    fontSize: 14,
   },
   aboutContainer: {
     flex: 1,
