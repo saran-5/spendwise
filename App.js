@@ -1,263 +1,159 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Modal, FlatList, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Modal, Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { createStackNavigator } from '@react-navigation/stack';
 
 const Tab = createBottomTabNavigator();
-const Stack = createStackNavigator();
 
-// Configure notifications
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
-});
+// Helper function to format date without timezone issues
+const formatDate = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
 
-// Home Screen
-function HomeScreen({ navigation, route }) {
-  const [todayExpenses, setTodayExpenses] = useState([]);
-  const [todayRents, setTodayRents] = useState([]);
-  const [showExpenseModal, setShowExpenseModal] = useState(false);
-  const [showRentModal, setShowRentModal] = useState(false);
-  const [expenseAmount, setExpenseAmount] = useState('');
-  const [expenseDesc, setExpenseDesc] = useState('');
-  const [expenseType, setExpenseType] = useState('expense');
-  const [rentAmount, setRentAmount] = useState('');
-  const [rentPersonName, setRentPersonName] = useState('');
-  const [rentType, setRentType] = useState('given');
-  const [editingId, setEditingId] = useState(null);
-  const [editingRentId, setEditingRentId] = useState(null);
+// Get date range based on filter
+const getDateRange = (filter) => {
+  const endDate = new Date();
+  let startDate = new Date();
   
-  // Get today's date
-  const today = new Date().toISOString().split('T')[0];
+  switch(filter) {
+    case '1day':
+      startDate.setDate(endDate.getDate());
+      break;
+    case '1week':
+      startDate.setDate(endDate.getDate() - 7);
+      break;
+    case '15days':
+      startDate.setDate(endDate.getDate() - 15);
+      break;
+    case '1month':
+      startDate.setMonth(endDate.getMonth() - 1);
+      break;
+    default:
+      startDate.setDate(endDate.getDate() - 30);
+  }
+  
+  return {
+    start: formatDate(startDate),
+    end: formatDate(endDate)
+  };
+};
+
+// Dashboard Screen
+function DashboardScreen({ navigation }) {
+  const [expenses, setExpenses] = useState([]);
+  const [rents, setRents] = useState([]);
+  const [timeFilter, setTimeFilter] = useState('1month');
+  const [filteredExpenses, setFilteredExpenses] = useState([]);
+  const [filteredRents, setFilteredRents] = useState([]);
 
   useEffect(() => {
-    loadTodayData();
+    loadAllData();
     const unsubscribe = navigation.addListener('focus', () => {
-      loadTodayData();
+      loadAllData();
     });
     return unsubscribe;
-  }, [navigation]);
+  }, [navigation, timeFilter]);
 
-  const loadTodayData = async () => {
+  const loadAllData = async () => {
     try {
-      // Load today's expenses
       const storedExpenses = await AsyncStorage.getItem('expenses');
-      if (storedExpenses) {
-        const allExpenses = JSON.parse(storedExpenses);
-        const todaysExp = allExpenses.filter(exp => exp.date === today);
-        setTodayExpenses(todaysExp);
-      }
+      const allExpenses = storedExpenses ? JSON.parse(storedExpenses) : [];
+      setExpenses(allExpenses);
 
-      // Load today's rents
       const storedRents = await AsyncStorage.getItem('rents');
-      if (storedRents) {
-        const allRents = JSON.parse(storedRents);
-        const todaysRent = allRents.filter(rent => rent.date === today);
-        setTodayRents(todaysRent);
-      }
+      const allRents = storedRents ? JSON.parse(storedRents) : [];
+      setRents(allRents);
+
+      applyFilter(timeFilter, allExpenses, allRents);
     } catch (error) {
       console.error('Error loading data:', error);
     }
   };
 
-  const deleteExpense = async (id) => {
-    Alert.alert(
-      'Delete Expense',
-      'Are you sure you want to delete this expense?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const stored = await AsyncStorage.getItem('expenses');
-              const expenses = stored ? JSON.parse(stored) : [];
-              const updatedExpenses = expenses.filter(item => item.id !== id);
-              await AsyncStorage.setItem('expenses', JSON.stringify(updatedExpenses));
-              loadTodayData();
-              await updateMonthlyStats();
-            } catch (error) {
-              console.error('Error deleting expense:', error);
-            }
-          }
-        }
-      ]
-    );
+  const applyFilter = (filter, expData, rentData) => {
+    const range = getDateRange(filter);
+    const filteredExp = expData.filter(item => item.date >= range.start && item.date <= range.end);
+    const filteredRent = rentData.filter(item => item.date >= range.start && item.date <= range.end);
+    setFilteredExpenses(filteredExp);
+    setFilteredRents(filteredRent);
   };
 
-  const deleteRent = async (id) => {
-    Alert.alert(
-      'Delete Transaction',
-      'Are you sure you want to delete this rent transaction?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const stored = await AsyncStorage.getItem('rents');
-              const rents = stored ? JSON.parse(stored) : [];
-              const updatedRents = rents.filter(item => item.id !== id);
-              await AsyncStorage.setItem('rents', JSON.stringify(updatedRents));
-              loadTodayData();
-              await updateMonthlyStats();
-            } catch (error) {
-              console.error('Error deleting rent:', error);
-            }
-          }
-        }
-      ]
-    );
+  const handleFilterChange = (filter) => {
+    setTimeFilter(filter);
+    applyFilter(filter, expenses, rents);
   };
 
-  const saveExpense = async () => {
-    if (!expenseAmount || !expenseDesc) {
-      Alert.alert('Error', 'Please fill all fields');
-      return;
-    }
+  const totalExpense = filteredExpenses.filter(exp => exp.type === 'expense').reduce((sum, exp) => sum + exp.amount, 0);
+  const totalIncome = filteredExpenses.filter(exp => exp.type === 'income').reduce((sum, exp) => sum + exp.amount, 0);
+  const totalRentGiven = filteredRents.filter(r => r.type === 'given').reduce((sum, r) => sum + r.amount, 0);
+  const totalRentReceived = filteredRents.filter(r => r.type === 'received').reduce((sum, r) => sum + r.amount, 0);
+  const netBalance = totalIncome + totalRentReceived - (totalExpense + totalRentGiven);
 
-    const expense = {
-      id: editingId || Date.now().toString(),
-      amount: parseFloat(expenseAmount),
-      description: expenseDesc,
-      type: expenseType,
-      date: today,
-    };
-
-    try {
-      const stored = await AsyncStorage.getItem('expenses');
-      const expenses = stored ? JSON.parse(stored) : [];
-      
-      if (editingId) {
-        const index = expenses.findIndex(item => item.id === editingId);
-        if (index !== -1) {
-          expenses[index] = expense;
-        }
-        setEditingId(null);
-      } else {
-        expenses.push(expense);
-      }
-      
-      await AsyncStorage.setItem('expenses', JSON.stringify(expenses));
-      
-      setExpenseAmount('');
-      setExpenseDesc('');
-      setExpenseType('expense');
-      setShowExpenseModal(false);
-      loadTodayData();
-      
-      // Update monthly stats
-      await updateMonthlyStats();
-    } catch (error) {
-      console.error('Error saving expense:', error);
+  const getFilterLabel = () => {
+    switch(timeFilter) {
+      case '1day': return 'Last 24 Hours';
+      case '1week': return 'Last 7 Days';
+      case '15days': return 'Last 15 Days';
+      case '1month': return 'Last 30 Days';
+      default: return 'Last 30 Days';
     }
   };
-
-  const saveRent = async () => {
-    if (!rentAmount || !rentPersonName) {
-      Alert.alert('Error', 'Please fill all fields');
-      return;
-    }
-
-    const rent = {
-      id: editingRentId || Date.now().toString(),
-      amount: parseFloat(rentAmount),
-      personName: rentPersonName,
-      type: rentType,
-      date: today,
-    };
-
-    try {
-      const stored = await AsyncStorage.getItem('rents');
-      const rents = stored ? JSON.parse(stored) : [];
-      
-      if (editingRentId) {
-        const index = rents.findIndex(item => item.id === editingRentId);
-        if (index !== -1) {
-          rents[index] = rent;
-        }
-        setEditingRentId(null);
-      } else {
-        rents.push(rent);
-      }
-      
-      await AsyncStorage.setItem('rents', JSON.stringify(rents));
-      
-      setRentAmount('');
-      setRentPersonName('');
-      setRentType('given');
-      setShowRentModal(false);
-      loadTodayData();
-      
-      // Update monthly stats
-      await updateMonthlyStats();
-    } catch (error) {
-      console.error('Error saving rent:', error);
-    }
-  };
-
-  const updateMonthlyStats = async () => {
-    const currentMonth = today.substring(0, 7);
-    try {
-      // Get all expenses
-      const storedExpenses = await AsyncStorage.getItem('expenses');
-      const expenses = storedExpenses ? JSON.parse(storedExpenses) : [];
-      const monthlyExpenses = expenses.filter(exp => exp.date.startsWith(currentMonth));
-      
-      // Get all rents
-      const storedRents = await AsyncStorage.getItem('rents');
-      const rents = storedRents ? JSON.parse(storedRents) : [];
-      const monthlyRents = rents.filter(rent => rent.date.startsWith(currentMonth));
-      
-      const totalExpense = monthlyExpenses.reduce((sum, exp) => sum + exp.amount, 0);
-      const totalRentGiven = monthlyRents.filter(r => r.type === 'given').reduce((sum, r) => sum + r.amount, 0);
-      const totalRentReceived = monthlyRents.filter(r => r.type === 'received').reduce((sum, r) => sum + r.amount, 0);
-      
-      const monthlyStats = {
-        month: currentMonth,
-        totalExpense,
-        totalRentGiven,
-        totalRentReceived,
-        balance: totalRentReceived - (totalExpense + totalRentGiven),
-      };
-      
-      await AsyncStorage.setItem('monthlyStats', JSON.stringify(monthlyStats));
-    } catch (error) {
-      console.error('Error updating monthly stats:', error);
-    }
-  };
-
-  const totalExpense = todayExpenses.reduce((sum, exp) => sum + exp.amount, 0);
-  const totalRentGiven = todayRents.filter(r => r.type === 'given').reduce((sum, r) => sum + r.amount, 0);
-  const totalRentReceived = todayRents.filter(r => r.type === 'received').reduce((sum, r) => sum + r.amount, 0);
 
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView>
         <View style={styles.header}>
           <Text style={styles.headerTitle}>SpendWise</Text>
-          <Text style={styles.headerSubtitle}>Track your expenses wisely</Text>
+          <Text style={styles.headerSubtitle}>Track your finances smartly</Text>
+        </View>
+
+        {/* Time Filter Buttons */}
+        <View style={styles.filterContainer}>
+          <Text style={styles.filterLabel}>Time Period:</Text>
+          <View style={styles.filterButtons}>
+            <TouchableOpacity 
+              style={[styles.filterButton, timeFilter === '1day' && styles.filterButtonActive]}
+              onPress={() => handleFilterChange('1day')}>
+              <Text style={[styles.filterButtonText, timeFilter === '1day' && styles.filterButtonTextActive]}>1 Day</Text>
+            </TouchableOpacity>
+            <TouchableOpacity 
+              style={[styles.filterButton, timeFilter === '1week' && styles.filterButtonActive]}
+              onPress={() => handleFilterChange('1week')}>
+              <Text style={[styles.filterButtonText, timeFilter === '1week' && styles.filterButtonTextActive]}>1 Week</Text>
+            </TouchableOpacity>
+            <TouchableOpacity 
+              style={[styles.filterButton, timeFilter === '15days' && styles.filterButtonActive]}
+              onPress={() => handleFilterChange('15days')}>
+              <Text style={[styles.filterButtonText, timeFilter === '15days' && styles.filterButtonTextActive]}>15 Days</Text>
+            </TouchableOpacity>
+            <TouchableOpacity 
+              style={[styles.filterButton, timeFilter === '1month' && styles.filterButtonActive]}
+              onPress={() => handleFilterChange('1month')}>
+              <Text style={[styles.filterButtonText, timeFilter === '1month' && styles.filterButtonTextActive]}>1 Month</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryTitle}>Today's Summary</Text>
+          <Text style={styles.summaryTitle}>Summary ({getFilterLabel()})</Text>
           <View style={styles.summaryRow}>
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Expenses</Text>
               <Text style={[styles.summaryValue, styles.expenseText]}>-₹{totalExpense}</Text>
             </View>
+            <View style={styles.summaryItem}>
+              <Text style={styles.summaryLabel}>Income</Text>
+              <Text style={[styles.summaryValue, styles.incomeText]}>+₹{totalIncome}</Text>
+            </View>
+          </View>
+          <View style={styles.summaryRow}>
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Rent Given</Text>
               <Text style={[styles.summaryValue, styles.expenseText]}>-₹{totalRentGiven}</Text>
@@ -269,220 +165,420 @@ function HomeScreen({ navigation, route }) {
           </View>
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Net Balance</Text>
-            <Text style={[styles.totalValue, totalRentReceived - (totalExpense + totalRentGiven) >= 0 ? styles.incomeText : styles.expenseText]}>
-              ₹{totalRentReceived - (totalExpense + totalRentGiven)}
+            <Text style={[styles.totalValue, netBalance >= 0 ? styles.incomeText : styles.expenseText]}>
+              ₹{netBalance}
             </Text>
           </View>
         </View>
 
-        <TouchableOpacity style={styles.addButton} onPress={() => {
-          setEditingId(null);
-          setExpenseAmount('');
-          setExpenseDesc('');
-          setExpenseType('expense');
-          setShowExpenseModal(true);
-        }}>
-          <Ionicons name="add-circle" size={24} color="#fff" />
-          <Text style={styles.addButtonText}>Add Expense/Income</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={[styles.addButton, styles.rentButton]} onPress={() => {
-          setEditingRentId(null);
-          setRentAmount('');
-          setRentPersonName('');
-          setRentType('given');
-          setShowRentModal(true);
-        }}>
-          <Ionicons name="people" size={24} color="#fff" />
-          <Text style={styles.addButtonText}>Add Rent Transaction</Text>
-        </TouchableOpacity>
-
-        <Modal visible={showExpenseModal} animationType="slide" transparent={true}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>{editingId ? 'Edit' : 'Add'} Expense/Income</Text>
-              
-              <View style={styles.typeSelector}>
-                <TouchableOpacity 
-                  style={[styles.typeButton, expenseType === 'expense' && styles.activeType]}
-                  onPress={() => setExpenseType('expense')}>
-                  <Text style={styles.typeButtonText}>Expense</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={[styles.typeButton, expenseType === 'income' && styles.activeType]}
-                  onPress={() => setExpenseType('income')}>
-                  <Text style={styles.typeButtonText}>Income</Text>
-                </TouchableOpacity>
-              </View>
-
-              <TextInput
-                style={styles.input}
-                placeholder="Amount (₹)"
-                keyboardType="numeric"
-                value={expenseAmount}
-                onChangeText={setExpenseAmount}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Description"
-                value={expenseDesc}
-                onChangeText={setExpenseDesc}
-              />
-              
-              <View style={styles.modalButtons}>
-                <TouchableOpacity style={styles.cancelButton} onPress={() => {
-                  setShowExpenseModal(false);
-                  setEditingId(null);
-                }}>
-                  <Text style={styles.cancelButtonText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.saveButton} onPress={saveExpense}>
-                  <Text style={styles.saveButtonText}>Save</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </Modal>
-
-        <Modal visible={showRentModal} animationType="slide" transparent={true}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>{editingRentId ? 'Edit' : 'Add'} Rent Transaction</Text>
-              
-              <View style={styles.typeSelector}>
-                <TouchableOpacity 
-                  style={[styles.typeButton, rentType === 'given' && styles.activeType]}
-                  onPress={() => setRentType('given')}>
-                  <Text style={styles.typeButtonText}>Rent Given</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={[styles.typeButton, rentType === 'received' && styles.activeType]}
-                  onPress={() => setRentType('received')}>
-                  <Text style={styles.typeButtonText}>Rent Received</Text>
-                </TouchableOpacity>
-              </View>
-
-              <TextInput
-                style={styles.input}
-                placeholder="Amount (₹)"
-                keyboardType="numeric"
-                value={rentAmount}
-                onChangeText={setRentAmount}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Person Name"
-                value={rentPersonName}
-                onChangeText={setRentPersonName}
-              />
-              
-              <View style={styles.modalButtons}>
-                <TouchableOpacity style={styles.cancelButton} onPress={() => {
-                  setShowRentModal(false);
-                  setEditingRentId(null);
-                }}>
-                  <Text style={styles.cancelButtonText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.saveButton} onPress={saveRent}>
-                  <Text style={styles.saveButtonText}>Save</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </Modal>
-
         <View style={styles.recentSection}>
-          <Text style={styles.sectionTitle}>Today's Activities</Text>
-          {todayExpenses.map(item => (
-            <View key={item.id} style={styles.activityItem}>
-              <Ionicons
-                name={item.type === 'expense' ? 'arrow-down' : 'arrow-up'}
-                size={20}
-                color={item.type === 'expense' ? '#FF6B6B' : '#4ECDC4'}
-              />
-              <Text style={styles.activityDesc}>
-                {item.description}
-              </Text>
-              <Text
-                style={[
-                  styles.activityAmount,
-                  item.type === 'expense'
-                    ? styles.expenseText
-                    : styles.incomeText,
-                ]}>
-                {item.type === 'expense' ? '-' : '+'}₹{item.amount}
-              </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setEditingId(item.id);
-                  setExpenseAmount(item.amount.toString());
-                  setExpenseDesc(item.description);
-                  setExpenseType(item.type);
-                  setShowExpenseModal(true);
-                }}
-                style={styles.actionButton}>
-                <Ionicons name="create" size={22} color="#4A90E2" />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => deleteExpense(item.id)}
-                style={styles.actionButton}>
-                <Ionicons name="trash" size={22} color="#FF6B6B" />
-              </TouchableOpacity>
-            </View>
-          ))}
-          {todayRents.map(item => (
-            <View key={item.id} style={styles.activityItem}>
-              <Ionicons
-                name="cash"
-                size={20}
-                color="#FFB347"
-              />
-              <Text style={styles.activityDesc}>
-                Rent {item.type === 'given' ? 'to' : 'from'} {item.personName}
-              </Text>
-              <Text
-                style={[
-                  styles.activityAmount,
-                  item.type === 'given'
-                    ? styles.expenseText
-                    : styles.incomeText,
-                ]}>
-                {item.type === 'given' ? '-' : '+'}₹{item.amount}
-              </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setEditingRentId(item.id);
-                  setRentAmount(item.amount.toString());
-                  setRentPersonName(item.personName);
-                  setRentType(item.type);
-                  setShowRentModal(true);
-                }}
-                style={styles.actionButton}>
-                <Ionicons name="create" size={22} color="#4A90E2" />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => deleteRent(item.id)}
-                style={styles.actionButton}>
-                <Ionicons name="trash" size={22} color="#FF6B6B" />
-              </TouchableOpacity>
-            </View>
-          ))}
-          {todayExpenses.length === 0 && todayRents.length === 0 && (
-            <Text style={styles.noActivity}>No activities today. Add your first expense!</Text>
-          )}
+          <Text style={styles.sectionTitle}>Recent Activities</Text>
+          {[...filteredExpenses, ...filteredRents]
+            .sort((a, b) => new Date(b.date) - new Date(a.date))
+            .slice(0, 10)
+            .map((item, index) => (
+              <View key={index} style={styles.activityItem}>
+                <Ionicons
+                  name={item.type === 'expense' || item.type === 'given' ? 'arrow-down' : 'arrow-up'}
+                  size={20}
+                  color={item.type === 'expense' || item.type === 'given' ? '#FF6B6B' : '#4ECDC4'}
+                />
+                <View style={styles.activityContent}>
+                  <Text style={styles.activityDesc}>
+                    {item.description || `Rent ${item.type === 'given' ? 'to' : 'from'} ${item.personName}`}
+                  </Text>
+                  <Text style={styles.activityDate}>{item.date}</Text>
+                </View>
+                <Text style={[styles.activityAmount, { color: item.type === 'expense' || item.type === 'given' ? '#FF6B6B' : '#4ECDC4' }]}>
+                  {item.type === 'expense' || item.type === 'given' ? '-' : '+'}₹{item.amount}
+                </Text>
+              </View>
+            ))}
         </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-// Calendar Screen
+// Expenses Screen
+function ExpensesScreen() {
+  const [expenses, setExpenses] = useState([]);
+  const [showModal, setShowModal] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [description, setDescription] = useState('');
+  const [type, setType] = useState('expense');
+  const [editingId, setEditingId] = useState(null);
+  const [filterAmount, setFilterAmount] = useState('');
+  const [sortOrder, setSortOrder] = useState('desc');
+  const [selectedDate, setSelectedDate] = useState(formatDate(new Date()));
+
+  useEffect(() => {
+    loadExpenses();
+  }, [selectedDate]);
+
+  const loadExpenses = async () => {
+    try {
+      const stored = await AsyncStorage.getItem('expenses');
+      const allExpenses = stored ? JSON.parse(stored) : [];
+      const filtered = allExpenses.filter(exp => exp.date === selectedDate);
+      setExpenses(filtered);
+    } catch (error) {
+      console.error('Error loading expenses:', error);
+    }
+  };
+
+  const saveExpense = async () => {
+    if (!amount || !description) {
+      Alert.alert('Error', 'Please fill all fields');
+      return;
+    }
+
+    const expense = {
+      id: editingId || Date.now().toString(),
+      amount: parseFloat(amount),
+      description,
+      type,
+      date: selectedDate,
+    };
+
+    try {
+      const stored = await AsyncStorage.getItem('expenses');
+      const allExpenses = stored ? JSON.parse(stored) : [];
+      
+      if (editingId) {
+        const index = allExpenses.findIndex(item => item.id === editingId);
+        if (index !== -1) allExpenses[index] = expense;
+        setEditingId(null);
+      } else {
+        allExpenses.push(expense);
+      }
+      
+      await AsyncStorage.setItem('expenses', JSON.stringify(allExpenses));
+      
+      setAmount('');
+      setDescription('');
+      setType('expense');
+      setShowModal(false);
+      loadExpenses();
+    } catch (error) {
+      console.error('Error saving expense:', error);
+    }
+  };
+
+  const deleteExpense = async (id) => {
+    Alert.alert('Delete', 'Are you sure?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const stored = await AsyncStorage.getItem('expenses');
+          const allExpenses = stored ? JSON.parse(stored) : [];
+          const updated = allExpenses.filter(item => item.id !== id);
+          await AsyncStorage.setItem('expenses', JSON.stringify(updated));
+          loadExpenses();
+        }
+      }
+    ]);
+  };
+
+  let filteredExpenses = expenses;
+  if (filterAmount) {
+    filteredExpenses = expenses.filter(item => item.amount >= parseFloat(filterAmount));
+  }
+  
+  filteredExpenses = filteredExpenses.sort((a, b) => {
+    return sortOrder === 'desc' ? b.amount - a.amount : a.amount - b.amount;
+  });
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.dateHeader}>
+        <Text style={styles.dateText}>Date: {selectedDate}</Text>
+      </View>
+
+      <View style={styles.filterContainer}>
+        <TextInput
+          style={styles.filterInput}
+          placeholder="Min Amount (₹)"
+          placeholderTextColor="#999"
+          keyboardType="numeric"
+          value={filterAmount}
+          onChangeText={setFilterAmount}
+        />
+        <TouchableOpacity 
+          style={styles.sortButton}
+          onPress={() => setSortOrder(sortOrder === 'desc' ? 'asc' : 'desc')}>
+          <Ionicons name="funnel" size={20} color="#4A90E2" />
+          <Text style={styles.sortButtonText}>{sortOrder === 'desc' ? 'Highest First' : 'Lowest First'}</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TouchableOpacity style={styles.addButton} onPress={() => setShowModal(true)}>
+        <Ionicons name="add-circle" size={24} color="#fff" />
+        <Text style={styles.addButtonText}>Add Expense/Income</Text>
+      </TouchableOpacity>
+
+      <ScrollView>
+        {filteredExpenses.map(item => (
+          <View key={item.id} style={styles.activityItem}>
+            <Ionicons
+              name={item.type === 'expense' ? 'arrow-down' : 'arrow-up'}
+              size={20}
+              color={item.type === 'expense' ? '#FF6B6B' : '#4ECDC4'}
+            />
+            <Text style={styles.activityDesc}>{item.description}</Text>
+            <Text style={[styles.activityAmount, { color: item.type === 'expense' ? '#FF6B6B' : '#4ECDC4' }]}>
+              {item.type === 'expense' ? '-' : '+'}₹{item.amount}
+            </Text>
+            <View style={styles.actionButtons}>
+              <TouchableOpacity onPress={() => {
+                setEditingId(item.id);
+                setAmount(item.amount.toString());
+                setDescription(item.description);
+                setType(item.type);
+                setShowModal(true);
+              }} style={styles.actionButton}>
+                <Ionicons name="create" size={22} color="#4A90E2" />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => deleteExpense(item.id)} style={styles.actionButton}>
+                <Ionicons name="trash" size={22} color="#FF6B6B" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+
+      <Modal visible={showModal} animationType="slide" transparent={true}>
+        <View style={styles.modalContainer}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>{editingId ? 'Edit' : 'Add'} Transaction</Text>
+            
+            <View style={styles.typeSelector}>
+              <TouchableOpacity 
+                style={[styles.typeButton, type === 'expense' && styles.activeType]}
+                onPress={() => setType('expense')}>
+                <Text style={styles.typeButtonText}>Expense</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.typeButton, type === 'income' && styles.activeType]}
+                onPress={() => setType('income')}>
+                <Text style={styles.typeButtonText}>Income</Text>
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Amount (₹)"
+              placeholderTextColor="#999"
+              keyboardType="numeric"
+              value={amount}
+              onChangeText={setAmount}
+            />
+            <TextInput
+              style={styles.input}
+              placeholder="Description"
+              placeholderTextColor="#999"
+              value={description}
+              onChangeText={setDescription}
+            />
+            
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.cancelButton} onPress={() => {
+                setShowModal(false);
+                setEditingId(null);
+              }}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saveButton} onPress={saveExpense}>
+                <Text style={styles.saveButtonText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+// Rent Screen
+function RentScreen() {
+  const [rents, setRents] = useState([]);
+  const [showModal, setShowModal] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [personName, setPersonName] = useState('');
+  const [type, setType] = useState('given');
+  const [editingId, setEditingId] = useState(null);
+  const [selectedDate, setSelectedDate] = useState(formatDate(new Date()));
+
+  useEffect(() => {
+    loadRents();
+  }, [selectedDate]);
+
+  const loadRents = async () => {
+    try {
+      const stored = await AsyncStorage.getItem('rents');
+      const allRents = stored ? JSON.parse(stored) : [];
+      const filtered = allRents.filter(rent => rent.date === selectedDate);
+      setRents(filtered);
+    } catch (error) {
+      console.error('Error loading rents:', error);
+    }
+  };
+
+  const saveRent = async () => {
+    if (!amount || !personName) {
+      Alert.alert('Error', 'Please fill all fields');
+      return;
+    }
+
+    const rent = {
+      id: editingId || Date.now().toString(),
+      amount: parseFloat(amount),
+      personName,
+      type,
+      date: selectedDate,
+    };
+
+    try {
+      const stored = await AsyncStorage.getItem('rents');
+      const allRents = stored ? JSON.parse(stored) : [];
+      
+      if (editingId) {
+        const index = allRents.findIndex(item => item.id === editingId);
+        if (index !== -1) allRents[index] = rent;
+        setEditingId(null);
+      } else {
+        allRents.push(rent);
+      }
+      
+      await AsyncStorage.setItem('rents', JSON.stringify(allRents));
+      
+      setAmount('');
+      setPersonName('');
+      setType('given');
+      setShowModal(false);
+      loadRents();
+    } catch (error) {
+      console.error('Error saving rent:', error);
+    }
+  };
+
+  const deleteRent = async (id) => {
+    Alert.alert('Delete', 'Are you sure?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const stored = await AsyncStorage.getItem('rents');
+          const allRents = stored ? JSON.parse(stored) : [];
+          const updated = allRents.filter(item => item.id !== id);
+          await AsyncStorage.setItem('rents', JSON.stringify(updated));
+          loadRents();
+        }
+      }
+    ]);
+  };
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.dateHeader}>
+        <Text style={styles.dateText}>Date: {selectedDate}</Text>
+      </View>
+
+      <TouchableOpacity style={styles.addButton} onPress={() => setShowModal(true)}>
+        <Ionicons name="add-circle" size={24} color="#fff" />
+        <Text style={styles.addButtonText}>Add Rent Transaction</Text>
+      </TouchableOpacity>
+
+      <ScrollView>
+        {rents.map(item => (
+          <View key={item.id} style={styles.activityItem}>
+            <Ionicons name="cash" size={20} color="#FFB347" />
+            <Text style={styles.activityDesc}>
+              Rent {item.type === 'given' ? 'to' : 'from'} {item.personName}
+            </Text>
+            <Text style={[styles.activityAmount, { color: item.type === 'given' ? '#FF6B6B' : '#4ECDC4' }]}>
+              {item.type === 'given' ? '-' : '+'}₹{item.amount}
+            </Text>
+            <View style={styles.actionButtons}>
+              <TouchableOpacity onPress={() => {
+                setEditingId(item.id);
+                setAmount(item.amount.toString());
+                setPersonName(item.personName);
+                setType(item.type);
+                setShowModal(true);
+              }} style={styles.actionButton}>
+                <Ionicons name="create" size={22} color="#4A90E2" />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => deleteRent(item.id)} style={styles.actionButton}>
+                <Ionicons name="trash" size={22} color="#FF6B6B" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+
+      <Modal visible={showModal} animationType="slide" transparent={true}>
+        <View style={styles.modalContainer}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>{editingId ? 'Edit' : 'Add'} Rent Transaction</Text>
+            
+            <View style={styles.typeSelector}>
+              <TouchableOpacity 
+                style={[styles.typeButton, type === 'given' && styles.activeType]}
+                onPress={() => setType('given')}>
+                <Text style={styles.typeButtonText}>Rent Given</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.typeButton, type === 'received' && styles.activeType]}
+                onPress={() => setType('received')}>
+                <Text style={styles.typeButtonText}>Rent Received</Text>
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Amount (₹)"
+              placeholderTextColor="#999"
+              keyboardType="numeric"
+              value={amount}
+              onChangeText={setAmount}
+            />
+            <TextInput
+              style={styles.input}
+              placeholder="Person Name"
+              placeholderTextColor="#999"
+              value={personName}
+              onChangeText={setPersonName}
+            />
+            
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.cancelButton} onPress={() => {
+                setShowModal(false);
+                setEditingId(null);
+              }}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saveButton} onPress={saveRent}>
+                <Text style={styles.saveButtonText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+// Calendar Screen - Fixed alignment
 function CalendarScreen() {
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [expenses, setExpenses] = useState([]);
   const [rents, setRents] = useState([]);
-  const [monthlyTotal, setMonthlyTotal] = useState({ expenses: 0, rentGiven: 0, rentReceived: 0 });
-  const today = new Date(); // Get current date
+  const [selectedDayData, setSelectedDayData] = useState(null);
+  const today = new Date();
 
   useEffect(() => {
     loadDataForMonth();
@@ -500,23 +596,13 @@ function CalendarScreen() {
       const allRents = storedRents ? JSON.parse(storedRents) : [];
       const monthlyRents = allRents.filter(rent => rent.date.startsWith(yearMonth));
       setRents(monthlyRents);
-
-      const totalExpenses = monthlyExpenses.reduce((sum, exp) => sum + exp.amount, 0);
-      const totalRentGiven = monthlyRents.filter(r => r.type === 'given').reduce((sum, r) => sum + r.amount, 0);
-      const totalRentReceived = monthlyRents.filter(r => r.type === 'received').reduce((sum, r) => sum + r.amount, 0);
-
-      setMonthlyTotal({
-        expenses: totalExpenses,
-        rentGiven: totalRentGiven,
-        rentReceived: totalRentReceived,
-      });
     } catch (error) {
       console.error('Error loading monthly data:', error);
     }
   };
 
-  const getExpensesForDate = (date) => {
-    const dateStr = date.toISOString().split('T')[0];
+  const getActivitiesForDate = (date) => {
+    const dateStr = formatDate(date);
     const dayExpenses = expenses.filter(exp => exp.date === dateStr);
     const dayRents = rents.filter(rent => rent.date === dateStr);
     return { expenses: dayExpenses, rents: dayRents };
@@ -531,12 +617,8 @@ function CalendarScreen() {
     const startingDayOfWeek = firstDay.getDay();
     
     const days = [];
-    for (let i = 0; i < startingDayOfWeek; i++) {
-      days.push(null);
-    }
-    for (let i = 1; i <= daysInMonth; i++) {
-      days.push(new Date(year, month, i));
-    }
+    for (let i = 0; i < startingDayOfWeek; i++) days.push(null);
+    for (let i = 1; i <= daysInMonth; i++) days.push(new Date(year, month, i));
     return days;
   };
 
@@ -544,16 +626,6 @@ function CalendarScreen() {
     setSelectedDate(new Date(selectedDate.getFullYear(), selectedDate.getMonth() + increment, 1));
   };
 
-  const [selectedDayData, setSelectedDayData] = useState(null);
-
-  const onDayPress = (date) => {
-    if (date) {
-      const data = getExpensesForDate(date);
-      setSelectedDayData({ date, ...data });
-    }
-  };
-
-  // Check if a date is today
   const isToday = (date) => {
     return date && 
       date.getDate() === today.getDate() && 
@@ -561,10 +633,11 @@ function CalendarScreen() {
       date.getFullYear() === today.getFullYear();
   };
 
-  // Check if current view shows current month
-  const isCurrentMonth = () => {
-    return selectedDate.getMonth() === today.getMonth() && 
-           selectedDate.getFullYear() === today.getFullYear();
+  const onDayPress = (date) => {
+    if (date) {
+      const data = getActivitiesForDate(date);
+      setSelectedDayData({ date, ...data });
+    }
   };
 
   return (
@@ -582,31 +655,6 @@ function CalendarScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Button to go to current month */}
-        {!isCurrentMonth() && (
-          <TouchableOpacity 
-            style={styles.goToTodayButton}
-            onPress={() => setSelectedDate(new Date())}>
-            <Ionicons name="today" size={20} color="#4A90E2" />
-            <Text style={styles.goToTodayText}>Go to Today</Text>
-          </TouchableOpacity>
-        )}
-
-        <View style={styles.monthlyStats}>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Total Expenses</Text>
-            <Text style={[styles.statValue, styles.expenseText]}>₹{monthlyTotal.expenses}</Text>
-          </View>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Rent Given</Text>
-            <Text style={[styles.statValue, styles.expenseText]}>₹{monthlyTotal.rentGiven}</Text>
-          </View>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Rent Received</Text>
-            <Text style={[styles.statValue, styles.incomeText]}>₹{monthlyTotal.rentReceived}</Text>
-          </View>
-        </View>
-
         <View style={styles.calendar}>
           <View style={styles.weekDays}>
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
@@ -615,27 +663,24 @@ function CalendarScreen() {
           </View>
           <View style={styles.calendarDays}>
             {generateCalendarDays().map((date, index) => {
-              if (!date) {
-                return <View key={index} style={styles.calendarDay} />;
-              }
-              const data = getExpensesForDate(date);
+              if (!date) return <View key={index} style={styles.calendarDay} />;
+              const data = getActivitiesForDate(date);
               const hasActivity = data.expenses.length > 0 || data.rents.length > 0;
               const currentDate = isToday(date);
               
               return (
                 <TouchableOpacity 
                   key={index} 
-                  style={[
-                    styles.calendarDay,
-                    currentDate && styles.currentDateCell
-                  ]}
+                  style={styles.calendarDay}
                   onPress={() => onDayPress(date)}>
-                  <Text style={[
-                    styles.dayNumber,
-                    currentDate && styles.currentDateText
+                  <View style={[
+                    styles.dateCircle,
+                    currentDate && styles.currentDateCircle
                   ]}>
-                    {date.getDate()}
-                  </Text>
+                    <Text style={[styles.dayNumber, currentDate && styles.currentDateText]}>
+                      {date.getDate()}
+                    </Text>
+                  </View>
                   {hasActivity && !currentDate && <View style={styles.activityDot} />}
                   {hasActivity && currentDate && <View style={styles.activityDotWhite} />}
                 </TouchableOpacity>
@@ -647,7 +692,7 @@ function CalendarScreen() {
         {selectedDayData && (
           <View style={styles.dayDetails}>
             <Text style={styles.sectionTitle}>
-              {selectedDayData.date.toDateString()}
+              {formatDate(selectedDayData.date)}
               {isToday(selectedDayData.date) && <Text style={styles.todayBadge}> (Today)</Text>}
             </Text>
             {selectedDayData.expenses.map(exp => (
@@ -666,9 +711,6 @@ function CalendarScreen() {
                 </Text>
               </View>
             ))}
-            {selectedDayData.expenses.length === 0 && selectedDayData.rents.length === 0 && (
-              <Text style={styles.noActivity}>No activities on this day</Text>
-            )}
           </View>
         )}
       </ScrollView>
@@ -676,230 +718,57 @@ function CalendarScreen() {
   );
 }
 
-// Reports Screen
-function ReportsScreen() {
-  const [expenses, setExpenses] = useState([]);
-  const [rents, setRents] = useState([]);
-  const [selectedMonth, setSelectedMonth] = useState(new Date());
-
-  useEffect(() => {
-    loadReports();
-  }, [selectedMonth]);
-
-  const loadReports = async () => {
-    const yearMonth = `${selectedMonth.getFullYear()}-${String(selectedMonth.getMonth() + 1).padStart(2, '0')}`;
-    try {
-      const storedExpenses = await AsyncStorage.getItem('expenses');
-      const allExpenses = storedExpenses ? JSON.parse(storedExpenses) : [];
-      setExpenses(allExpenses.filter(exp => exp.date.startsWith(yearMonth)));
-
-      const storedRents = await AsyncStorage.getItem('rents');
-      const allRents = storedRents ? JSON.parse(storedRents) : [];
-      setRents(allRents.filter(rent => rent.date.startsWith(yearMonth)));
-    } catch (error) {
-      console.error('Error loading reports:', error);
-    }
-  };
-
-  const totalExpense = expenses.reduce((sum, exp) => sum + exp.amount, 0);
-  const rentGiven = rents.filter(r => r.type === 'given').reduce((sum, r) => sum + r.amount, 0);
-  const rentReceived = rents.filter(r => r.type === 'received').reduce((sum, r) => sum + r.amount, 0);
-  const balance = rentReceived - (totalExpense + rentGiven);
-
-  const uniquePeople = [...new Set(rents.map(r => r.personName))];
-  
-  const getPersonTotal = (personName, type) => {
-    return rents.filter(r => r.personName === personName && r.type === type)
-      .reduce((sum, r) => sum + r.amount, 0);
-  };
-
+// About Screen (replacing Settings)
+function AboutScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView>
-        <View style={styles.reportHeader}>
-          <TouchableOpacity onPress={() => setSelectedMonth(new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() - 1, 1))}>
-            <Ionicons name="chevron-back" size={24} color="#333" />
-          </TouchableOpacity>
-          <Text style={styles.reportMonth}>
-            {selectedMonth.toLocaleString('default', { month: 'long', year: 'numeric' })}
-          </Text>
-          <TouchableOpacity onPress={() => setSelectedMonth(new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 1))}>
-            <Ionicons name="chevron-forward" size={24} color="#333" />
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryTitle}>Monthly Summary</Text>
-          <View style={styles.summaryRow}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Total Expenses</Text>
-              <Text style={[styles.summaryValue, styles.expenseText]}>₹{totalExpense}</Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Rent Given</Text>
-              <Text style={[styles.summaryValue, styles.expenseText]}>₹{rentGiven}</Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Rent Received</Text>
-              <Text style={[styles.summaryValue, styles.incomeText]}>₹{rentReceived}</Text>
-            </View>
+        <View style={styles.aboutContainer}>
+          <View style={styles.logoContainer}>
+            <Ionicons name="wallet" size={80} color="#4A90E2" />
+            <Text style={styles.appName}>SpendWise</Text>
+            <Text style={styles.tagline}>Smart Expense Tracker</Text>
           </View>
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>Monthly Balance</Text>
-            <Text style={[styles.totalValue, balance >= 0 ? styles.incomeText : styles.expenseText]}>
-              ₹{balance}
+
+          <View style={styles.infoCard}>
+            <Text style={styles.infoTitle}>About SpendWise</Text>
+            <Text style={styles.infoText}>
+              SpendWise helps you track your daily expenses, manage rent transactions, and maintain financial discipline. Take control of your finances with our easy-to-use expense tracker.
             </Text>
           </View>
-        </View>
 
-        {uniquePeople.length > 0 && (
-          <View style={styles.peopleSection}>
-            <Text style={styles.sectionTitle}>Rent Transactions by Person</Text>
-            {uniquePeople.map(person => (
-              <View key={person} style={styles.personCard}>
-                <Text style={styles.personName}>{person}</Text>
-                <View style={styles.personTransactions}>
-                  {getPersonTotal(person, 'given') > 0 && (
-                    <Text style={styles.expenseText}>Given: ₹{getPersonTotal(person, 'given')}</Text>
-                  )}
-                  {getPersonTotal(person, 'received') > 0 && (
-                    <Text style={styles.incomeText}>Received: ₹{getPersonTotal(person, 'received')}</Text>
-                  )}
-                </View>
-              </View>
-            ))}
-          </View>
-        )}
-
-        <View style={styles.activitiesList}>
-          <Text style={styles.sectionTitle}>All Activities</Text>
-          {[...expenses, ...rents].sort((a, b) => new Date(b.date) - new Date(a.date)).map(item => (
-            <View key={item.id} style={styles.activityItem}>
-              <View>
-                <Text style={styles.activityDesc}>{item.description || `Rent ${item.type === 'given' ? 'to' : 'from'} ${item.personName}`}</Text>
-                <Text style={styles.activityDate}>{item.date}</Text>
-              </View>
-              <Text style={[styles.activityAmount, item.type === 'expense' || item.type === 'given' ? styles.expenseText : styles.incomeText]}>
-                {item.type === 'expense' || item.type === 'given' ? '-' : '+'}₹{item.amount}
-              </Text>
+          <View style={styles.infoCard}>
+            <Text style={styles.infoTitle}>Features</Text>
+            <View style={styles.featureItem}>
+              <Ionicons name="checkmark-circle" size={20} color="#4ECDC4" />
+              <Text style={styles.featureText}>Track expenses and income</Text>
             </View>
-          ))}
-        </View>
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
-
-// Settings Screen
-function SettingsScreen() {
-  const [notificationTime, setNotificationTime] = useState('20:00');
-  const [isNotificationsEnabled, setIsNotificationsEnabled] = useState(true);
-
-  useEffect(() => {
-    loadSettings();
-  }, []);
-
-  const loadSettings = async () => {
-    try {
-      const savedTime = await AsyncStorage.getItem('notificationTime');
-      if (savedTime) setNotificationTime(savedTime);
-      
-      const savedEnabled = await AsyncStorage.getItem('notificationsEnabled');
-      if (savedEnabled !== null) setIsNotificationsEnabled(JSON.parse(savedEnabled));
-    } catch (error) {
-      console.error('Error loading settings:', error);
-    }
-  };
-
-  const saveSettings = async () => {
-    try {
-      await AsyncStorage.setItem('notificationTime', notificationTime);
-      await AsyncStorage.setItem('notificationsEnabled', JSON.stringify(isNotificationsEnabled));
-      
-      if (isNotificationsEnabled) {
-        await scheduleNotification();
-      } else {
-        await Notifications.cancelAllScheduledNotificationsAsync();
-      }
-      
-      Alert.alert('Success', 'Settings saved successfully');
-    } catch (error) {
-      console.error('Error saving settings:', error);
-    }
-  };
-
-  const scheduleNotification = async () => {
-    await Notifications.cancelAllScheduledNotificationsAsync();
-
-    const [hours, minutes] = notificationTime.split(':');
-
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: "💰 Don't forget to track your expenses!",
-        body: "Open Spender and add your today's expenses and income",
-        data: { screen: 'Home' },
-      },
-      trigger: {
-        hour: parseInt(hours),
-        minute: parseInt(minutes),
-        repeats: true,
-      },
-    });
-  };
-
-  const testNotification = async () => {
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: "Test Notification",
-        body: "This is a test notification from Spender",
-      },
-      trigger: null,
-    });
-  };
-
-  return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView>
-        <View style={styles.settingsSection}>
-          <Text style={styles.sectionTitle}>Notifications</Text>
-          
-          <View style={styles.settingItem}>
-            <Text style={styles.settingLabel}>Enable Notifications</Text>
-            <TouchableOpacity 
-              style={[styles.toggle, isNotificationsEnabled && styles.toggleActive]}
-              onPress={() => setIsNotificationsEnabled(!isNotificationsEnabled)}>
-              <View style={[styles.toggleKnob, isNotificationsEnabled && styles.toggleKnobActive]} />
-            </TouchableOpacity>
+            <View style={styles.featureItem}>
+              <Ionicons name="checkmark-circle" size={20} color="#4ECDC4" />
+              <Text style={styles.featureText}>Manage rent transactions</Text>
+            </View>
+            <View style={styles.featureItem}>
+              <Ionicons name="checkmark-circle" size={20} color="#4ECDC4" />
+              <Text style={styles.featureText}>View calendar with daily activities</Text>
+            </View>
+            <View style={styles.featureItem}>
+              <Ionicons name="checkmark-circle" size={20} color="#4ECDC4" />
+              <Text style={styles.featureText}>Filter expenses by amount</Text>
+            </View>
+            <View style={styles.featureItem}>
+              <Ionicons name="checkmark-circle" size={20} color="#4ECDC4" />
+              <Text style={styles.featureText}>Time-based summaries</Text>
+            </View>
           </View>
-          
-          {isNotificationsEnabled && (
-            <>
-              <View style={styles.settingItem}>
-                <Text style={styles.settingLabel}>Notification Time</Text>
-                <TextInput
-                  style={styles.timeInput}
-                  value={notificationTime}
-                  onChangeText={setNotificationTime}
-                  placeholder="HH:MM (24-hour format)"
-                />
-              </View>
-              <TouchableOpacity style={styles.testButton} onPress={testNotification}>
-                <Text style={styles.testButtonText}>Test Notification</Text>
-              </TouchableOpacity>
-            </>
-          )}
-          
-          <TouchableOpacity style={styles.saveSettingsButton} onPress={saveSettings}>
-            <Text style={styles.saveSettingsText}>Save Settings</Text>
-          </TouchableOpacity>
-        </View>
-        
-        <View style={styles.settingsSection}>
-          <Text style={styles.sectionTitle}>About</Text>
-          <Text style={styles.aboutText}>
-            Spender helps you track your daily expenses, manage rent transactions, and maintain financial discipline. 
-            Set daily reminders to never miss recording your expenses.
-          </Text>
+
+          <View style={styles.infoCard}>
+            <Text style={styles.infoTitle}>Version</Text>
+            <Text style={styles.versionText}>1.0.0</Text>
+          </View>
+
+          <View style={styles.footer}>
+            <Text style={styles.footerText}>Made with ❤️</Text>
+          </View>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -908,28 +777,6 @@ function SettingsScreen() {
 
 // Main App Component
 export default function App() {
-  const [appReady, setAppReady] = useState(false);
-
-  useEffect(() => {
-    requestPermissions();
-    setAppReady(true);
-  }, []);
-
-  const requestPermissions = async () => {
-    const { status } = await Notifications.requestPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Permission required', 'Please enable notifications to get daily reminders');
-    }
-  };
-
-  if (!appReady) {
-    return (
-      <View style={styles.loadingContainer}>
-        <Text>Loading...</Text>
-      </View>
-    );
-  }
-
   return (
     <SafeAreaProvider>
       <NavigationContainer>
@@ -937,20 +784,22 @@ export default function App() {
           screenOptions={({ route }) => ({
             tabBarIcon: ({ focused, color, size }) => {
               let iconName;
-              if (route.name === 'Home') iconName = 'home';
+              if (route.name === 'Dashboard') iconName = 'home';
+              else if (route.name === 'Expenses') iconName = 'card';
+              else if (route.name === 'Rent') iconName = 'people';
               else if (route.name === 'Calendar') iconName = 'calendar';
-              else if (route.name === 'Reports') iconName = 'bar-chart';
-              else if (route.name === 'Settings') iconName = 'settings';
+              else if (route.name === 'About') iconName = 'information-circle';
               return <Ionicons name={iconName} size={size} color={color} />;
             },
             tabBarActiveTintColor: '#4A90E2',
             tabBarInactiveTintColor: 'gray',
             headerShown: false,
           })}>
-          <Tab.Screen name="Home" component={HomeScreen} />
+          <Tab.Screen name="Dashboard" component={DashboardScreen} />
+          <Tab.Screen name="Expenses" component={ExpensesScreen} />
+          <Tab.Screen name="Rent" component={RentScreen} />
           <Tab.Screen name="Calendar" component={CalendarScreen} />
-          <Tab.Screen name="Reports" component={ReportsScreen} />
-          <Tab.Screen name="Settings" component={SettingsScreen} />
+          <Tab.Screen name="About" component={AboutScreen} />
         </Tab.Navigator>
       </NavigationContainer>
       <StatusBar style="auto" />
@@ -962,11 +811,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F5F5F5',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   header: {
     backgroundColor: '#4A90E2',
@@ -985,6 +829,61 @@ const styles = StyleSheet.create({
     color: '#fff',
     marginTop: 5,
     opacity: 0.9,
+  },
+  filterContainer: {
+    backgroundColor: '#fff',
+    margin: 15,
+    padding: 15,
+    borderRadius: 10,
+  },
+  filterLabel: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 10,
+  },
+  filterButtons: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  filterButton: {
+    flex: 1,
+    padding: 8,
+    backgroundColor: '#E0E0E0',
+    borderRadius: 5,
+    marginHorizontal: 3,
+    alignItems: 'center',
+  },
+  filterButtonActive: {
+    backgroundColor: '#4A90E2',
+  },
+  filterButtonText: {
+    fontSize: 12,
+    color: '#333',
+  },
+  filterButtonTextActive: {
+    color: '#fff',
+  },
+  filterInput: {
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    borderRadius: 8,
+    padding: 10,
+    fontSize: 14,
+    marginBottom: 10,
+  },
+  sortButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+    backgroundColor: '#E8F0FE',
+    borderRadius: 8,
+  },
+  sortButtonText: {
+    marginLeft: 8,
+    color: '#4A90E2',
+    fontWeight: 'bold',
   },
   summaryCard: {
     backgroundColor: '#fff',
@@ -1052,10 +951,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  rentButton: {
-    backgroundColor: '#FFB347',
-    marginTop: 0,
-  },
   addButtonText: {
     color: '#fff',
     fontSize: 16,
@@ -1096,7 +991,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#4A90E2',
   },
   typeButtonText: {
-    color: '#333',
+    color: '#fff',
     fontWeight: 'bold',
   },
   input: {
@@ -1153,27 +1048,47 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     elevation: 2,
   },
+  activityContent: {
+    flex: 1,
+    marginLeft: 10,
+  },
   activityDesc: {
     flex: 1,
     marginLeft: 10,
     fontSize: 14,
     color: '#333',
   },
+  activityDate: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 2,
+    marginLeft: 10,
+  },
   activityAmount: {
     fontSize: 14,
     fontWeight: 'bold',
     marginRight: 10,
   },
+  actionButtons: {
+    flexDirection: 'row',
+  },
   actionButton: {
     marginLeft: 8,
     padding: 8,
-    backgroundColor: '#F5F5F5',
     borderRadius: 8,
   },
-  activityDate: {
-    fontSize: 12,
-    color: '#666',
-    marginTop: 4,
+  dateHeader: {
+    backgroundColor: '#fff',
+    padding: 15,
+    margin: 15,
+    marginBottom: 0,
+    borderRadius: 10,
+  },
+  dateText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    textAlign: 'center',
+    color: '#333',
   },
   monthHeader: {
     flexDirection: 'row',
@@ -1187,29 +1102,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     color: '#333',
-  },
-  monthlyStats: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    padding: 15,
-  },
-  statCard: {
-    flex: 1,
-    backgroundColor: '#fff',
-    marginHorizontal: 5,
-    padding: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    elevation: 2,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#666',
-    marginBottom: 5,
-  },
-  statValue: {
-    fontSize: 16,
-    fontWeight: 'bold',
   },
   calendar: {
     backgroundColor: '#fff',
@@ -1238,13 +1130,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     position: 'relative',
   },
+  dateCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  currentDateCircle: {
+    backgroundColor: '#4A90E2',
+  },
   dayNumber: {
     fontSize: 14,
     color: '#333',
+    textAlign: 'center',
+  },
+  currentDateText: {
+    color: '#fff',
+    fontWeight: 'bold',
   },
   activityDot: {
     position: 'absolute',
-    bottom: 5,
+    bottom: 8,
     width: 4,
     height: 4,
     borderRadius: 2,
@@ -1252,11 +1159,11 @@ const styles = StyleSheet.create({
   },
   activityDotWhite: {
     position: 'absolute',
-    bottom: 5,
+    bottom: 8,
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#fff',
   },
   dayDetails: {
     backgroundColor: '#fff',
@@ -1264,148 +1171,71 @@ const styles = StyleSheet.create({
     padding: 15,
     borderRadius: 10,
   },
-  noActivity: {
-    textAlign: 'center',
-    color: '#999',
-    padding: 20,
-    fontSize: 14,
-  },
-  reportHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    backgroundColor: '#fff',
-  },
-  reportMonth: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  peopleSection: {
-    margin: 15,
-  },
-  personCard: {
-    backgroundColor: '#fff',
-    padding: 15,
-    borderRadius: 8,
-    marginBottom: 10,
-    elevation: 2,
-  },
-  personName: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 10,
-  },
-  personTransactions: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  activitiesList: {
-    margin: 15,
-  },
-  settingsSection: {
-    backgroundColor: '#fff',
-    margin: 15,
-    padding: 20,
-    borderRadius: 10,
-    elevation: 2,
-  },
-  settingItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  settingLabel: {
-    fontSize: 16,
-    color: '#333',
-  },
-  toggle: {
-    width: 50,
-    height: 26,
-    backgroundColor: '#E0E0E0',
-    borderRadius: 13,
-    padding: 2,
-  },
-  toggleActive: {
-    backgroundColor: '#4A90E2',
-  },
-  toggleKnob: {
-    width: 22,
-    height: 22,
-    backgroundColor: '#fff',
-    borderRadius: 11,
-  },
-  toggleKnobActive: {
-    transform: [{ translateX: 24 }],
-  },
-  timeInput: {
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-    borderRadius: 5,
-    padding: 10,
-    width: 120,
-    textAlign: 'center',
-  },
-  testButton: {
-    backgroundColor: '#4A90E2',
-    padding: 10,
-    borderRadius: 5,
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  testButtonText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
-  saveSettingsButton: {
-    backgroundColor: '#4ECDC4',
-    padding: 15,
-    borderRadius: 5,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  saveSettingsText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 16,
-  },
-  aboutText: {
-    fontSize: 14,
-    color: '#666',
-    lineHeight: 20,
-  },
-  goToTodayButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#E8F0FE',
-    marginHorizontal: 15,
-    marginBottom: 10,
-    padding: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#4A90E2',
-  },
-  goToTodayText: {
-    color: '#4A90E2',
-    marginLeft: 8,
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-  currentDateCell: {
-    backgroundColor: '#4A90E2',
-    borderRadius: 25,
-    transform: [{ scale: 0.95 }],
-  },
-  currentDateText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
   todayBadge: {
     color: '#4A90E2',
     fontSize: 14,
     fontWeight: 'normal',
+  },
+  aboutContainer: {
+    flex: 1,
+    padding: 20,
+  },
+  logoContainer: {
+    alignItems: 'center',
+    marginTop: 40,
+    marginBottom: 30,
+  },
+  appName: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: '#4A90E2',
+    marginTop: 10,
+  },
+  tagline: {
+    fontSize: 14,
+    color: '#666',
+    marginTop: 5,
+  },
+  infoCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 20,
+    marginBottom: 15,
+    elevation: 2,
+  },
+  infoTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 12,
+  },
+  infoText: {
+    fontSize: 14,
+    color: '#666',
+    lineHeight: 20,
+  },
+  featureItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  featureText: {
+    fontSize: 14,
+    color: '#666',
+    marginLeft: 10,
+  },
+  versionText: {
+    fontSize: 16,
+    color: '#4A90E2',
+    fontWeight: 'bold',
+  },
+  footer: {
+    alignItems: 'center',
+    marginTop: 20,
+    marginBottom: 30,
+  },
+  footerText: {
+    fontSize: 14,
+    color: '#999',
   },
 });
